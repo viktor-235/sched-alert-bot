@@ -9,8 +9,10 @@ import lombok.AllArgsConstructor;
 import lombok.Getter;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
+import org.jsoup.nodes.Element;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -68,6 +70,23 @@ class SgScraperTest {
         List<SgEventWeb> events = sgScraper.parse();
 
         assertEquals(List.of("1452", "1449"), events.stream().map(SgEventWeb::getId).toList());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "11 декабря, 3.30, 2025-12-11T00:30:00Z",
+            "5 декабря, 0.00, 2025-12-04T21:00:00Z",
+            "11 декабря, 03.30, 2025-12-11T00:30:00Z",
+            "12 декабря, 21.00, 2025-12-12T18:00:00Z"
+    })
+    void extractDate_whenHourHasOneOrTwoDigits_thenParses(String date, String time, String expected) {
+        Element el = Jsoup.parse("""
+                <div data-key="1"><div class="_stream-info_x">
+                  <div><span class="_stream-info__value_x">%s</span></div>
+                  <div><span class="_stream-info__value_x">%s</span></div>
+                </div></div>""".formatted(date, time)).selectFirst("div[data-key]");
+
+        assertEquals(Instant.parse(expected), sgScraper.extractDate(el));
     }
 
     @Getter

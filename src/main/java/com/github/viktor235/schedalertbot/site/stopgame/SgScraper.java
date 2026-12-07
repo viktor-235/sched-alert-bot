@@ -52,7 +52,7 @@ public class SgScraper {
         this.scraper = scraper;
         this.clock = clock;
         this.dateTimeFormatter = new DateTimeFormatterBuilder()
-                .appendPattern("d MMMM/HH.mm")
+                .appendPattern("d MMMM/H.mm")
                 .parseDefaulting(ChronoField.YEAR, LocalDateTime.now(clock.withZone(zone)).getYear())
                 .toFormatter(ruLocale);
     }
