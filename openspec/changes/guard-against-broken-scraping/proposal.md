@@ -17,7 +17,7 @@ When stopgame.ru changes its markup, the scraper does not fail. It returns wrong
 - Which fields are required? The proposal assumes `id` and `name`. `date` already fails on its own (`LocalDateTime.parse` throws), but `participants`, `description` and `imageUrl` can legitimately be empty. Should the participants list also be required?
 - Should a partially broken page fail as a whole, or should only the invalid events be skipped? Skipping is dangerous: a skipped SCHEDULED event looks like it disappeared and would be reported as canceled. That is why the proposal fails the whole page.
 - Should the scraper also guard against a sharp drop, such as most known events vanishing at once while the page is not empty? This case is not covered. It could be a real schedule change, and any threshold would be a guess.
-- How should failures be surfaced? Today an exception only reaches the logs. The README TODO "Send critical exceptions to admins" is the natural follow-up, but it is out of scope unless decided otherwise.
+- How should failures be surfaced? Answered by the `add-monitoring-metrics` change: a run that fails with `ScraperException` is counted as `result="broken_page"` in `sched_alert_source_run_seconds_count`, and an external alert fires on it. The guard added here makes such failures visible there instead of silent cancellations.
 - Should repeated failures be throttled or escalated, for example by logging a single error per outage instead of one every 10 minutes?
 
 ## Assumptions
