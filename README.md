@@ -16,7 +16,7 @@ It was originally developed to parse the streaming schedule from stopgame.ru, bu
 
 ## Configuration
 Application settings are located in the `resources/application.properties` file and the `.env` file.  
-Make sure you have configured the MongoDB connection and Telegram API credentials (`BOT_TOKEN`, `BOT_NAME`).  
+Make sure you have configured the MongoDB connection and Telegram API credentials (`BOT_TOKEN`, `BOT_NAME`). Copy [`.env.example`](.env.example) to `.env` for the list of variables.  
 Telegram is optional: without `BOT_TOKEN` the bot is disabled and no messages are sent, while events are still scraped, saved and exported to the calendar. `docker compose` works without `.env` in that case.
 
 ### Calendar export
@@ -63,6 +63,58 @@ One-time setup:
 
 The calendar is then available at `https://viktor-235.github.io/sched-alert-calendars/stopgame/streams.ics`. Use `webcal://viktor-235.github.io/sched-alert-calendars/stopgame/streams.ics` for a one-click subscribe link. Each site gets its own folder, with the calendar file named after its content (`<site>/<content>.ics`), so a page for the site can sit next to it as `<site>/index.html` and be served at `/sched-alert-calendars/<site>/`. Keep the URL stable once shared: subscribers keep it in their calendar apps, and Pages cannot redirect them to a new one.
 
+## Monitoring
+The application exposes metrics in Prometheus format at `/actuator/prometheus` on port 8080; every metric has the labels `application="sched-alert-bot"` and `env`. Prometheus, Grafana and alert rules are not part of this repository: an external Prometheus scrapes `http://<host>:8080/actuator/prometheus`.
+
+`env` comes from the `APP_ENV` environment variable (default `local`). Set it in each deployment's `.env`, e.g. `APP_ENV=prod` and `APP_ENV=test`, so that instances scraped by one Prometheus stay apart. In Grafana keep one data source and add a dashboard variable `env` (query `label_values(sched_alert_source_run_seconds_count, env)`); write every panel once with `{env="$env"}` and switch between deployments with the drop-down. Alert rules cannot use dashboard variables: filter them by `env="prod"`, as in the examples below.
+
+Metrics of the bot:
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `sched_alert_source_run_seconds_count`, `_sum`, `_max` | summary | `source`, `result` = `ok`, `blocked`, `network`, `broken_page`, `internal` | Scheduled source runs by result and their duration. `blocked`: the site answered HTTP 403, 429 or 503; `network`: timeout, connection error or another HTTP error; `broken_page`: the page loaded but could not be scraped; `internal`: any other error, e.g. MongoDB |
+| `sched_alert_source_last_success_seconds` | gauge | `source` | Time of the last successful run, epoch seconds |
+| `sched_alert_source_events` | gauge | `source` | Events found on the page by the last scrape |
+| `sched_alert_notifications_total` | counter | `source`, `type` = `new`, `update`, `live`, `canceled`, `returned` | Notifications decided, one per event whatever the number of recipients |
+| `sched_alert_telegram_sends_total` | counter | `kind` = `text`, `photo`; `result` = `ok`, `error` | Telegram messages sent, including replies to commands. A recipient who blocked the bot (HTTP 403) is not counted |
+| `sched_alert_calendar_operations_total` | counter | `source`, `operation` = `export`, `publish`; `result` = `ok`, `error` | Calendar file writes and publish attempts. Skips (nothing changed, interval not passed, disabled) are not counted |
+| `sched_alert_telegram_users` | gauge | — | Registered Telegram users; NaN when MongoDB is unavailable |
+
+Every label combination of the run, notification, Telegram and calendar metrics is exposed with value 0 from startup, so an alert sees the first increase. `sched_alert_source_last_success_seconds` and `sched_alert_source_events` are absent until the first successful run (scrape) after startup: an absent series means "no success since the start", not an error of the exporter. Counters start from zero after a restart; `increase()` and `rate()` handle that.
+
+Built-in metrics worth alerting on: `up` (the scrape itself), `logback_events_total{level="error"}` (errors in the log), `process_start_time_seconds` (restarts).
+
+Example alert expressions:
+
+```promql
+# No successful stopgame run for 30 minutes
+time() - sched_alert_source_last_success_seconds{env="prod",source="stopgame"} > 1800
+
+# No successful run since a start more than 30 minutes ago
+absent(sched_alert_source_last_success_seconds{env="prod",source="stopgame"})
+  and on() (time() - process_start_time_seconds{application="sched-alert-bot",env="prod"} > 1800)
+
+# The site blocks the bot or the markup changed
+increase(sched_alert_source_run_seconds_count{env="prod",result=~"blocked|broken_page"}[30m]) >= 3
+
+# Telegram rejects messages
+increase(sched_alert_telegram_sends_total{env="prod",result="error"}[1h]) > 0
+
+# Fewer than half of the expected messages were delivered (users who blocked the bot also lower it)
+sum(increase(sched_alert_telegram_sends_total{env="prod",result="ok"}[1h]))
+  < 0.5 * sum(increase(sched_alert_notifications_total{env="prod"}[1h])) * scalar(sched_alert_telegram_users{env="prod"})
+
+# The calendar cannot be published, e.g. the GitHub token expired
+increase(sched_alert_calendar_operations_total{env="prod",operation="publish",result="error"}[1h]) > 0
+
+# Errors in the log
+increase(logback_events_total{application="sched-alert-bot",env="prod",level="error"}[15m]) > 0
+
+# The bot is down or not scraped. `up` comes from Prometheus, not from the bot, so it has no `env`:
+# select the prod target by its scrape labels (job or instance)
+up{job="sched-alert-bot",instance="<prod-host>:8080"} == 0
+```
+
 ## Development
 The entry point is a scheduler class, e.g., `SgScheduler`.
 
@@ -74,8 +126,8 @@ Workflow from task to release, commit and PR conventions: [CONTRIBUTING.md](CONT
 - [x] Format date (currently just in MSK timezone)
 - [ ] Request user timezone via the bot and use it when displaying dates. This requires generating messages individually for each user
 - [x] Escape values when formatting messages
-- [ ] Send critical exceptions to admins
-- [ ] Retry page fetch on transient network errors (e.g. connect timeout), so a single failure does not trigger an admin alert
+- [x] Expose metrics for external alerts on failed runs, Telegram and calendar errors (replaces sending critical exceptions to admins)
+- [ ] Retry page fetch on transient network errors (e.g. connect timeout), so a single failure does not count as a failed run
 - [ ] Move configuration to the database, with default values in properties
 - [x] Rewrite using XPath if it allows attribute extraction
 - [x] Subscribe to calendar via link
