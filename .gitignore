@@ -47,3 +47,6 @@ out/
 ### Logs ###
 logs/
 ics/
+
+### Local pages ###
+pages/
