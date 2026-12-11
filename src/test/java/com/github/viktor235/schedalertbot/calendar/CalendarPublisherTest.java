@@ -57,7 +57,7 @@ class CalendarPublisherTest {
     void publish_whenDisabled_thenNoCalls() throws IOException {
         write("v1");
 
-        publisher(true, false).publish();
+        assertThat(publisher(true, false).publish()).isEqualTo(PublishOutcome.SKIPPED);
 
         verifyNoInteractions(client);
     }
@@ -71,7 +71,7 @@ class CalendarPublisherTest {
 
     @Test
     void publish_whenNoLocalFile_thenNoCalls() {
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
 
         verifyNoInteractions(client);
     }
@@ -81,9 +81,10 @@ class CalendarPublisherTest {
         write("v1");
         when(client.getSha()).thenReturn(Optional.of(sha("v1")));
 
-        publisher.publish();
+        // Already published, then unchanged
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
         clock.advance(Duration.ofMinutes(1));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
 
         verify(client, times(1)).getSha();
         verify(client, never()).put(any(), any(), any());
@@ -95,7 +96,7 @@ class CalendarPublisherTest {
         when(client.getSha()).thenReturn(Optional.empty());
         when(client.put(any(), isNull(), any())).thenReturn(sha("v1"));
 
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client).put(bytes("v1"), isNull(), eq(MESSAGE));
     }
@@ -106,9 +107,9 @@ class CalendarPublisherTest {
         when(client.getSha()).thenReturn(Optional.of(sha("v1")));
         when(client.put(any(), any(), any())).thenReturn(sha("v2"));
 
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
         clock.advance(MIN_INTERVAL.multipliedBy(2));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
 
         verify(client).put(bytes("v2"), eq(sha("v1")), eq(MESSAGE));
         verify(client, times(1)).getSha();
@@ -121,18 +122,18 @@ class CalendarPublisherTest {
         when(client.getSha()).thenReturn(Optional.of(sha("v1")));
         when(client.put(bytes("v2"), any(), any())).thenReturn(sha("v2"));
         when(client.put(bytes("v4"), any(), any())).thenReturn(sha("v4"));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         clock.advance(Duration.ofMinutes(5));
         write("v3");
-        publisher.publish();
+        assertThat(publisher.publish()).as("postponed").isEqualTo(PublishOutcome.SKIPPED);
         clock.advance(Duration.ofMinutes(5));
         write("v4");
-        publisher.publish();
+        assertThat(publisher.publish()).as("postponed").isEqualTo(PublishOutcome.SKIPPED);
         verify(client, times(1)).put(any(), any(), any());
 
         clock.set(NOW.plus(MIN_INTERVAL));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client).put(bytes("v4"), eq(sha("v2")), eq(MESSAGE));
         verify(client, never()).put(bytes("v3"), any(), any());
@@ -145,7 +146,7 @@ class CalendarPublisherTest {
         when(client.put(any(), eq(sha("v1")), any())).thenThrow(new GitHubConflictException("conflict", null));
         when(client.put(any(), eq("edited"), any())).thenReturn(sha("v2"));
 
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client).put(bytes("v2"), eq("edited"), eq(MESSAGE));
         verify(client, times(2)).put(any(), any(), any());
@@ -157,7 +158,8 @@ class CalendarPublisherTest {
         when(client.getSha()).thenReturn(Optional.of(sha("v1")), Optional.of(sha("v2")));
         when(client.put(any(), any(), any())).thenThrow(new GitHubConflictException("conflict", null));
 
-        publisher.publish();
+        // The repository already holds the local content
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client, times(1)).put(any(), any(), any());
     }
@@ -170,13 +172,13 @@ class CalendarPublisherTest {
                 .thenThrow(new ResourceAccessException("timeout"))
                 .thenReturn(sha("v2"));
 
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.FAILED);
         clock.advance(MIN_INTERVAL.minusSeconds(1));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
         verify(client, times(1)).put(any(), any(), any());
 
         clock.advance(Duration.ofSeconds(1));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client, times(2)).put(bytes("v2"), eq(sha("v1")), eq(MESSAGE));
         // The remote version is re-read after a failure
@@ -191,15 +193,25 @@ class CalendarPublisherTest {
                 .thenReturn(Optional.of(sha("v1")));
         when(client.put(any(), any(), any())).thenReturn(sha("v2"));
 
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.FAILED);
         clock.advance(Duration.ofMinutes(1));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.SKIPPED);
         verify(client, times(1)).getSha();
 
         clock.set(NOW.plus(MIN_INTERVAL));
-        publisher.publish();
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.PUBLISHED);
 
         verify(client).put(bytes("v2"), eq(sha("v1")), eq(MESSAGE));
+    }
+
+    @Test
+    void publish_whenLocalFileUnreadable_thenFailedWithoutCalls() throws IOException {
+        // A directory in place of the file fails to read with an I/O error other than "no such file"
+        Files.createDirectory(file);
+
+        assertThat(publisher.publish()).isEqualTo(PublishOutcome.FAILED);
+
+        verifyNoInteractions(client);
     }
 
     private CalendarPublisher publisher(boolean exportEnabled, boolean publishEnabled) {
