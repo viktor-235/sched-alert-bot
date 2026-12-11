@@ -37,6 +37,8 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+      # Deployment the metrics come from, e.g. prod or test, to keep instances apart in a shared Prometheus
+      env: ${APP_ENV:local}
 
 site:
   stopgame:

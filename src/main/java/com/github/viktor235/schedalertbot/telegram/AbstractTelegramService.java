@@ -1,5 +1,8 @@
 package com.github.viktor235.schedalertbot.telegram;
 
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics.Outcome;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics.TelegramKind;
 import com.github.viktor235.schedalertbot.telegram.config.BotConfig;
 import com.github.viktor235.schedalertbot.telegram.config.Callback;
 import com.github.viktor235.schedalertbot.telegram.config.Command;
@@ -19,6 +22,7 @@ import org.telegram.telegrambots.meta.api.objects.commands.BotCommand;
 import org.telegram.telegrambots.meta.api.objects.commands.scope.BotCommandScopeDefault;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.ReplyKeyboard;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
+import org.telegram.telegrambots.meta.exceptions.TelegramApiRequestException;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -30,6 +34,8 @@ import static org.apache.commons.lang3.ObjectUtils.isNotEmpty;
 @Slf4j
 public abstract class AbstractTelegramService extends TelegramLongPollingBot {
 
+    private static final int HTTP_FORBIDDEN = 403;
+
     @Value("${telegram.bot.token}")
     protected String botToken;
 
@@ -37,6 +43,7 @@ public abstract class AbstractTelegramService extends TelegramLongPollingBot {
     protected String botUsername;
 
     protected final TelegramUserRepository userRepository;
+    protected final BotMetrics metrics;
 
     /**
      * Telegram is optional: without a token the bot is not registered and nothing is sent
@@ -147,8 +154,10 @@ public abstract class AbstractTelegramService extends TelegramLongPollingBot {
 
         try {
             execute(msg);
+            metrics.telegramSend(TelegramKind.TEXT, Outcome.OK);
         } catch (TelegramApiException e) {
             log.error("Error sending message: {}", e.getMessage(), e);
+            recordSendError(TelegramKind.TEXT, e);
         }
     }
 
@@ -177,9 +186,22 @@ public abstract class AbstractTelegramService extends TelegramLongPollingBot {
 
         try {
             execute(msg);
+            metrics.telegramSend(TelegramKind.PHOTO, Outcome.OK);
         } catch (TelegramApiException e) {
             log.error("Error sending photo message: {}", e.getMessage(), e);
+            recordSendError(TelegramKind.PHOTO, e);
         }
+    }
+
+    /**
+     * A recipient who blocked the bot (HTTP 403) is their choice, not a failure, and is not counted
+     */
+    private void recordSendError(TelegramKind kind, TelegramApiException e) {
+        if (e instanceof TelegramApiRequestException requestError
+                && Integer.valueOf(HTTP_FORBIDDEN).equals(requestError.getErrorCode())) {
+            return;
+        }
+        metrics.telegramSend(kind, Outcome.ERROR);
     }
 
     public List<TelegramUser> getUsers() {
