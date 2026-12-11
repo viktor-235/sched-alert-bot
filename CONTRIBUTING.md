@@ -136,9 +136,9 @@ How a change goes from an idea to a released version. Applies to humans and AI a
 
 ## 9. Release
 
-Tags are created on `main` with green CI.
+By default a change is tested **before** its PR is merged: RC tags are created on the PR branch, so fixes found on the test stand do not add commits to `main`. Any tag needs green CI on its commit. Stable tags are created only on `main`.
 
-1. **Release candidate**
+1. **Release candidate** — on the head of the PR branch (on `main` for changes committed there directly)
    - `git tag vX.Y.Z-rcN && git push origin vX.Y.Z-rcN`
    - `release.yml` tests and pushes `ghcr.io/viktor-235/sched-alert-bot:vX.Y.Z-rcN` (`:latest` is **not** moved).
    - Wait for the workflow to succeed, then:
@@ -149,13 +149,15 @@ Tags are created on `main` with green CI.
      - app starts, Mongock migrations applied;
      - a scheduled run completes without errors in logs;
      - notifications look right in Telegram; `/status` responds.
-   - Problem found → fix via PR → next `rcN+1`.
-3. **Stable**
+   - Problem found → fix in the same PR branch → next `rcN+1`.
+3. **Merge** the PR after the RC passed on the test stand.
+   - The squash creates a new commit, so tag it as the next `rcN+1` (step 1) and repeat a short check on the test stand.
+4. **Stable** — on `main`
    - Tag the **same commit** as the verified RC:
      `git tag vX.Y.Z vX.Y.Z-rcN^{} && git push origin vX.Y.Z`
    - `release.yml` pushes `:vX.Y.Z` and moves `:latest`.
    - `gh release create vX.Y.Z --verify-tag --generate-notes --latest`
-4. **Production** (human)
+5. **Production** (human)
    - On the server: `docker compose pull && docker compose up -d`.
    - Check the same list as on the test stand.
 
@@ -163,7 +165,7 @@ Tags are created on `main` with green CI.
 
 Only when the human explicitly asks to take a change to a test release without their participation:
 
-- Agent may: create the branch, commit, push, open the PR, merge it after green CI, tag `vX.Y.Z-rcN`, create the pre-release.
+- Agent may: create the branch, commit, push, open the PR, tag `vX.Y.Z-rcN` on its branch, create the pre-release; merge the PR after green CI and a passed test-stand check.
 - Agent deploys to the test stand (`docker compose` over ssh) only if that was explicitly requested; ask the human for host and path if not known.
 - Agent never: tags a stable version, moves `:latest`, deploys to production.
 - Finish with a report: PR link, tag, image, test-stand check results.
