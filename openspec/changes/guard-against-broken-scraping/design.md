@@ -45,8 +45,8 @@ Alternative: check the placeholder in `SgScraper`. Rejected: every source would 
 
 ### Required fields checked in `SgScraper`
 
-In `parseStreamElement`, after extracting values:
-- blank `id` or `name` → `ScraperException` naming the field, its selector and the element position on the page (and the id when known);
+`XpathScraper.getRequiredString(el, xpath)` works like `getString` but throws `ScraperException` on a blank value; the message names the XPath and the element's CSS path (`Element.cssSelector()`, e.g. `#w0 > div:nth-child(2)`), so it points at the broken event without passing a position around. In `parseStreamElement`:
+- `id` and `name` are read with `getRequiredString`;
 - `extractDate` wraps `DateTimeParseException` into `ScraperException` with the raw date/time text.
 
 The exception propagates out of `parse()`, so one invalid event fails the whole page. The required field list is in code: which fields the processor cannot work without is a property of the processor, not of the site markup.
