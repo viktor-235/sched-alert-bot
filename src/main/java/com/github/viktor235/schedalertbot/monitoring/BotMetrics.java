@@ -32,12 +32,17 @@ public class BotMetrics {
     public static final String TELEGRAM_SENDS = "sched_alert.telegram.sends";
     public static final String TELEGRAM_USERS = "sched_alert.telegram.users";
     public static final String CALENDAR_OPERATIONS = "sched_alert.calendar.operations";
+    /**
+     * The `.info` suffix makes the Prometheus registry export it as the OpenMetrics info type: sched_alert_build_info
+     */
+    public static final String BUILD_INFO = "sched_alert.build.info";
 
     public static final String TAG_SOURCE = "source";
     public static final String TAG_RESULT = "result";
     public static final String TAG_TYPE = "type";
     public static final String TAG_KIND = "kind";
     public static final String TAG_OPERATION = "operation";
+    public static final String TAG_VERSION = "version";
     public static final String RESULT_OK = "ok";
 
     public enum TelegramKind {TEXT, PHOTO}
