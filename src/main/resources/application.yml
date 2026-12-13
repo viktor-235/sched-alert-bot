@@ -48,6 +48,8 @@ site:
       url: https://stopgame.ru/live_schedule
       selector:
         event: "//div[@data-key and .//div[contains(@class, '_stream_')]]"
+        # Shown instead of events when the schedule is empty; without it, a page with no events is broken
+        empty: "//*[contains(@class, '_streams-list_')]//div[@class='empty']"
         id: "./@data-key"
         name: ".//*[contains(@class, '_stream-title_')]"
         date: ".//*[contains(@class, '_stream-info_')]/*[1]//*[contains(@class, '_stream-info__value_')]"

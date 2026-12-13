@@ -15,6 +15,7 @@ import com.github.viktor235.schedalertbot.telegram.TelegramUserRepository;
 import com.github.viktor235.schedalertbot.utils.JsonAssertions;
 import com.github.viktor235.schedalertbot.utils.MutableClock;
 import com.github.viktor235.schedalertbot.utils.TestUtils;
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import com.github.viktor235.schedalertbot.web.XpathScraper;
 import io.micrometer.core.instrument.Gauge;
@@ -51,6 +52,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
@@ -398,6 +400,70 @@ class SgIntegrationTest extends AbstractIntegrationTest {
         assertThat(calendarUids()).containsExactlyInAnyOrder("9002", "9003", EVENT_A_ID, EVENT_B_ID, EVENT_C_ID);
     }
 
+    // Broken page
+
+    @Test
+    void testNoEventsWithoutEmptyMarkerChangesNothing() throws IOException {
+        assertBrokenPageChangesNothing(EVENTS_DIR + "no-events.html", doc -> doc.select("div.empty").remove());
+    }
+
+    @Test
+    void testEventsWithoutNamesChangeNothing() throws IOException {
+        assertBrokenPageChangesNothing(EVENTS_DIR + "a-b-c.html", doc -> doc.select("[class*=_stream-title_]").remove());
+    }
+
+    @Test
+    void testUnparseableDateCountedAsBrokenPage() throws IOException {
+        assertBrokenPageChangesNothing(EVENTS_DIR + "a-b-c.html",
+                doc -> doc.selectFirst("div[data-key=1452] [class*=_stream-info__value_]").text("32 мартобря"));
+    }
+
+    @Test
+    void testRunAfterBrokenPageAppliesOnlyRealChanges() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        processor.process();
+        givenPage(EVENTS_DIR + "no-events.html", doc -> doc.select("div.empty").remove());
+        CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
+        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(BrokenPageException.class);
+        clearInvocations(telegramService);
+
+        // Same events as before the outage: nothing to save or send
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        CLOCK.set(NOW.plus(Duration.ofMinutes(2)));
+        processor.process();
+        assertThat(repo.findAll()).extracting(SgEventEntry::getVersion).containsOnly(0L);
+        assertThat(sentMessages()).isEmpty();
+
+        // a disappeared during the outage: canceled as usual on the first valid page without it
+        givenPage(EVENTS_DIR + "b-c.html");
+        CLOCK.set(NOW.plus(Duration.ofMinutes(3)));
+        processor.process();
+        assertThat(repo.findById(EVENT_A_ID).orElseThrow().getStatus()).isEqualTo(EventStatus.CANCELED);
+        assertThat(sentMessages())
+                .extracting(msg -> msg.message().lines().findFirst().orElseThrow())
+                .containsExactly("❌ Отмена события");
+    }
+
+    private void assertBrokenPageChangesNothing(String htmlPath, Consumer<Document> breakPage) throws IOException {
+        // a LIVE, b and c SCHEDULED: the statuses a false empty page would end
+        seed(EVENTS_DIR + "a_live-b-c-seed.json");
+        List<SgEventEntry> before = repo.findAll();
+        double brokenBefore = runs("broken_page");
+        double internalBefore = runs("internal");
+        givenPage(htmlPath, breakPage);
+        CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
+
+        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(BrokenPageException.class);
+
+        JsonAssertions.assertThatJson(repo.findAll()).isEqualTo(before);
+        assertThat(sentMessages()).isEmpty();
+        verify(calendarExporter, never()).export(any());
+        verify(calendarPublisher, never()).publish();
+        assertThat(Files.exists(ICS_FILE)).isFalse();
+        assertThat(runs("broken_page")).isEqualTo(brokenBefore + 1);
+        assertThat(runs("internal")).isEqualTo(internalBefore);
+    }
+
     // Metrics. The registry is shared by the tests of this context, so changes are asserted as deltas.
 
     @Test
@@ -661,7 +727,13 @@ class SgIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void givenPage(String htmlPath) throws IOException {
+        givenPage(htmlPath, doc -> {
+        });
+    }
+
+    private void givenPage(String htmlPath, Consumer<Document> edit) throws IOException {
         Document doc = Jsoup.parse(Path.of(htmlPath).toFile(), "UTF-8");
+        edit.accept(doc);
         doReturn(doc).when(scraper).parseDocument(any());
     }
 

@@ -72,7 +72,7 @@ Metrics of the bot:
 
 | Metric | Type | Labels | Meaning |
 |---|---|---|---|
-| `sched_alert_source_run_seconds_count`, `_sum`, `_max` | summary | `source`, `result` = `ok`, `blocked`, `network`, `broken_page`, `internal` | Scheduled source runs by result and their duration. `blocked`: the site answered HTTP 403, 429 or 503; `network`: timeout, connection error or another HTTP error; `broken_page`: the page loaded but could not be scraped; `internal`: any other error, e.g. MongoDB |
+| `sched_alert_source_run_seconds_count`, `_sum`, `_max` | summary | `source`, `result` = `ok`, `blocked`, `network`, `broken_page`, `internal` | Scheduled source runs by result and their duration. `blocked`: the site answered HTTP 403, 429 or 503; `network`: timeout, connection error or another HTTP error; `broken_page`: the page loaded but could not be scraped (no events and no empty-schedule marker, an event without id or name, or a date that cannot be parsed); such a run saves and sends nothing; `internal`: any other error, e.g. MongoDB |
 | `sched_alert_source_last_success_seconds` | gauge | `source` | Time of the last successful run, epoch seconds |
 | `sched_alert_source_events` | gauge | `source` | Events found on the page by the last scrape |
 | `sched_alert_notifications_total` | counter | `source`, `type` = `new`, `update`, `live`, `canceled`, `returned` | Notifications decided, one per event whatever the number of recipients |

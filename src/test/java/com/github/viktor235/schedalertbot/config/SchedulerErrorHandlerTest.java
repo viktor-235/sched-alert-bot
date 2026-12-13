@@ -1,8 +1,10 @@
 package com.github.viktor235.schedalertbot.config;
 
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import org.jsoup.HttpStatusException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -19,6 +21,7 @@ import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.net.http.HttpConnectTimeoutException;
 import java.nio.file.AccessDeniedException;
+import java.time.format.DateTimeParseException;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -65,6 +68,29 @@ class SchedulerErrorHandlerTest {
                 .contains("\tat ");
     }
 
+    @Test
+    void handleError_whenBrokenPage_thenSingleErrorLine(CapturedOutput output) {
+        handler.handleError(new BrokenPageException("No value by XPath './@data-key' in element '#w0 > div:nth-child(2)'"));
+
+        assertThat(output.getOut())
+                .contains("ERROR")
+                .contains("Broken page in scheduled task: BrokenPageException: No value by XPath './@data-key'"
+                        + " in element '#w0 > div:nth-child(2)'")
+                .doesNotContain("Unexpected error occurred in scheduled task")
+                .doesNotContain("\tat ");
+    }
+
+    @Test
+    void handleError_whenDateCannotBeParsed_thenSingleErrorLineWithRootCause(CapturedOutput output) {
+        handler.handleError(new BrokenPageException("Cannot parse event date '32 мартобря/12.00'",
+                new DateTimeParseException("Text could not be parsed", "32 мартобря/12.00", 0)));
+
+        assertThat(output.getOut())
+                .contains("Broken page in scheduled task: Cannot parse event date '32 мартобря/12.00'"
+                        + " (DateTimeParseException: Text could not be parsed)")
+                .doesNotContain("\tat ");
+    }
+
     @ParameterizedTest
     @MethodSource("networkFailures")
     void isTransient_whenNetworkFailure_thenTrue(Throwable error) {
@@ -102,6 +128,17 @@ class SchedulerErrorHandlerTest {
                 new UnknownHostException("stopgame.ru"),
                 new UncheckedIOException("Failed to write calendar", new AccessDeniedException("streams.ics")),
                 new IOException("Disk full"));
+    }
+
+    @Test
+    @Timeout(5)
+    void isTransientAndIsBrokenPage_whenCauseChainIsCyclic_thenTerminate() {
+        var outer = new IllegalStateException("outer");
+        var inner = new IllegalStateException("inner", outer);
+        outer.initCause(inner);
+
+        assertThat(SchedulerErrorHandler.isTransient(outer)).isFalse();
+        assertThat(SchedulerErrorHandler.isBrokenPage(outer)).isFalse();
     }
 
     @Test

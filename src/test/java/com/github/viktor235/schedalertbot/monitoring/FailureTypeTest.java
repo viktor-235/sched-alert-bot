@@ -1,5 +1,6 @@
 package com.github.viktor235.schedalertbot.monitoring;
 
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import org.jsoup.HttpStatusException;
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.time.format.DateTimeParseException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -41,6 +43,13 @@ class FailureTypeTest {
     }
 
     @Test
+    void of_whenDateCannotBeParsed_thenBrokenPage() {
+        DateTimeParseException cause = new DateTimeParseException("Text could not be parsed", "32 марта/25.00", 0);
+        assertThat(FailureType.of(new BrokenPageException("Cannot parse event date", cause)))
+                .isEqualTo(FailureType.BROKEN_PAGE);
+    }
+
+    @Test
     void of_whenOtherError_thenInternal() {
         assertThat(FailureType.of(new RuntimeException("Mongo unavailable")))
                 .isEqualTo(FailureType.INTERNAL);
@@ -52,10 +61,9 @@ class FailureTypeTest {
     }
 
     /**
-     * Wraps an I/O error the way {@code XpathScraper.parseDocument} and {@code parsePage} do
+     * Wraps an I/O error the way {@code XpathScraper.parseDocument} does
      */
     private static ScraperException scraped(IOException e) {
-        ScraperException accessError = new ScraperException("Error while accessing document: " + e.getMessage(), e);
-        return new ScraperException("Error while parsing page: " + accessError.getMessage(), accessError);
+        return new ScraperException("Error while accessing document: " + e.getMessage(), e);
     }
 }
