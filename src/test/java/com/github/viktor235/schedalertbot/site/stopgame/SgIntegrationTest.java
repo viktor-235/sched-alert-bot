@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.viktor235.schedalertbot.AbstractIntegrationTest;
 import com.github.viktor235.schedalertbot.calendar.CalendarExporter;
 import com.github.viktor235.schedalertbot.calendar.CalendarPublisher;
+import com.github.viktor235.schedalertbot.calendar.PublishOutcome;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics;
 import com.github.viktor235.schedalertbot.site.stopgame.model.EventStatus;
 import com.github.viktor235.schedalertbot.site.stopgame.model.SgEventEntry;
 import com.github.viktor235.schedalertbot.site.stopgame.model.SgEventRepository;
@@ -13,8 +15,12 @@ import com.github.viktor235.schedalertbot.telegram.TelegramUserRepository;
 import com.github.viktor235.schedalertbot.utils.JsonAssertions;
 import com.github.viktor235.schedalertbot.utils.MutableClock;
 import com.github.viktor235.schedalertbot.utils.TestUtils;
+import com.github.viktor235.schedalertbot.web.ScraperException;
 import com.github.viktor235.schedalertbot.web.XpathScraper;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.AllArgsConstructor;
+import org.jsoup.HttpStatusException;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,6 +35,8 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.telegram.telegrambots.meta.api.methods.send.SendPhoto;
+import org.telegram.telegrambots.meta.api.objects.Message;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -41,10 +49,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 @SpringBootTest(properties = "spring.main.allow-bean-definition-overriding=true")
@@ -71,6 +82,10 @@ class SgIntegrationTest extends AbstractIntegrationTest {
     private CalendarExporter calendarExporter;
     @SpyBean
     private CalendarPublisher calendarPublisher;
+    @Autowired
+    private SgScheduler scheduler;
+    @Autowired
+    private MeterRegistry meterRegistry;
 
     private static final Instant NOW = Instant.parse("2025-02-20T00:00:00.000Z");
     private static final MutableClock CLOCK = new MutableClock(NOW);
@@ -381,6 +396,212 @@ class SgIntegrationTest extends AbstractIntegrationTest {
         processor.process();
 
         assertThat(calendarUids()).containsExactlyInAnyOrder("9002", "9003", EVENT_A_ID, EVENT_B_ID, EVENT_C_ID);
+    }
+
+    // Metrics. The registry is shared by the tests of this context, so changes are asserted as deltas.
+
+    @Test
+    void testSuccessfulRunRecordedWithLastSuccess() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        double okBefore = runs("ok");
+        Instant runAt = NOW.plus(Duration.ofMinutes(10));
+        CLOCK.set(runAt);
+
+        scheduler.performProcessing();
+
+        assertThat(runs("ok")).isEqualTo(okBefore + 1);
+        // APP_ENV is not set in tests
+        assertThat(meterRegistry.get(BotMetrics.SOURCE_RUN).tag("result", "ok").timer().getId().getTag("env"))
+                .isEqualTo("local");
+        assertThat(sourceGauge(BotMetrics.SOURCE_LAST_SUCCESS)).isEqualTo(runAt.getEpochSecond());
+        assertThat(sourceGauge(BotMetrics.SOURCE_EVENTS)).isEqualTo(3);
+    }
+
+    @Test
+    void testBlockedRunRecordedRethrownAndKeepsLastValues() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        scheduler.performProcessing();
+        repo.deleteAll();
+        clearInvocations(telegramService);
+        double lastSuccess = sourceGauge(BotMetrics.SOURCE_LAST_SUCCESS);
+        double blockedBefore = runs("blocked");
+        double okBefore = runs("ok");
+        // XpathScraper wraps the Jsoup error the same way
+        doThrow(new ScraperException("Error while accessing document",
+                new HttpStatusException("HTTP error fetching URL", 429, "https://stopgame.ru/live_schedule")))
+                .when(scraper).parseDocument(any());
+        CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
+
+        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(ScraperException.class);
+
+        assertThat(runs("blocked")).isEqualTo(blockedBefore + 1);
+        assertThat(runs("ok")).isEqualTo(okBefore);
+        assertThat(sourceGauge(BotMetrics.SOURCE_LAST_SUCCESS)).isEqualTo(lastSuccess);
+        assertThat(sourceGauge(BotMetrics.SOURCE_EVENTS)).isEqualTo(3);
+        assertThat(repo.findAll()).isEmpty();
+        assertThat(sentMessages()).isEmpty();
+    }
+
+    @Test
+    void testEventsFoundOnPage() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        processor.process();
+        assertThat(sourceGauge(BotMetrics.SOURCE_EVENTS)).isEqualTo(3);
+
+        givenPage(EVENTS_DIR + "no-events.html");
+        processor.process();
+        assertThat(sourceGauge(BotMetrics.SOURCE_EVENTS)).isZero();
+    }
+
+    @Test
+    void testNotificationsCountedOncePerEventWhateverRecipients() throws IOException {
+        registerUser("987654321", "secondUser");
+        // a LIVE disappears, b changes, c is new, d is canceled
+        seed(EVENTS_DIR + "a_live-b_old_desc-d-seed.json");
+        givenPage(EVENTS_DIR + "b-c.html");
+        Map<String, Double> before = notifications();
+
+        processor.process();
+
+        assertThat(notificationDelta(before)).isEqualTo(Map.of(
+                "new", 1.0, "update", 1.0, "canceled", 1.0, "live", 0.0, "returned", 0.0));
+        JsonAssertions.assertThatJson(repo.findAll())
+                .ignoringFields("createdAt", "updatedAt")
+                .isEqualToJson(TestUtils.readJsonListFile(EVENTS_DIR + "a_finished-b-c-d_canceled-db-expected.json", mapper, SgEventEntry.class));
+        assertThat(sentMessages()).hasSize(6);
+    }
+
+    @Test
+    void testReturnedNotificationCounted() throws IOException {
+        seed(EVENTS_DIR + "a_canceled-b-c-seed.json");
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        Map<String, Double> before = notifications();
+
+        processor.process();
+
+        assertThat(notificationDelta(before)).isEqualTo(Map.of(
+                "new", 0.0, "update", 0.0, "canceled", 0.0, "live", 0.0, "returned", 1.0));
+    }
+
+    @Test
+    void testLiveCountedAndFinishedNot() throws IOException {
+        seed(EVENTS_DIR + "a-b-c-seed.json");
+        givenPage(EVENTS_DIR + "a_live-b-c.html");
+        Map<String, Double> before = notifications();
+
+        processor.process();
+
+        assertThat(notificationDelta(before)).isEqualTo(Map.of(
+                "new", 0.0, "update", 0.0, "canceled", 0.0, "live", 1.0, "returned", 0.0));
+
+        before = notifications();
+        CLOCK.set(NOW.plus(Duration.ofHours(3)));
+        givenPage(EVENTS_DIR + "b-c.html");
+
+        processor.process();
+
+        assertThat(repo.findById(EVENT_A_ID).orElseThrow().getStatus()).isEqualTo(EventStatus.FINISHED);
+        assertThat(notificationDelta(before)).allSatisfy((type, delta) -> assertThat(delta).as(type).isZero());
+    }
+
+    @Test
+    void testUnchangedRunCountsNoNotification() throws IOException {
+        seed(EVENTS_DIR + "a_live-b-c-seed.json");
+        givenPage(EVENTS_DIR + "a_live-b-c.html");
+        Map<String, Double> before = notifications();
+
+        processor.process();
+
+        assertThat(notificationDelta(before)).allSatisfy((type, delta) -> assertThat(delta).as(type).isZero());
+    }
+
+    @Test
+    void testDeliveredMessagesCountedPerRecipient() throws Exception {
+        registerUser("987654321", "secondUser");
+        // Send for real, only the Telegram API call is stubbed
+        doCallRealMethod().when(telegramService).sendPhotoMessage(any(), any(), any());
+        doReturn(new Message()).when(telegramService).execute(any(SendPhoto.class));
+        // One notification: a returns after cancel
+        seed(EVENTS_DIR + "a_canceled-b-c-seed.json");
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        double photoOkBefore = telegramSends("photo", "ok");
+
+        processor.process();
+
+        assertThat(telegramSends("photo", "ok")).isEqualTo(photoOkBefore + 2);
+        verify(telegramService, times(2)).execute(any(SendPhoto.class));
+    }
+
+    @Test
+    void testCalendarExportCountedOnlyWhenWritten() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        double exportOkBefore = calendarOperations("export", "ok");
+        double exportErrorBefore = calendarOperations("export", "error");
+
+        processor.process();
+
+        assertThat(calendarOperations("export", "ok")).isEqualTo(exportOkBefore + 1);
+
+        // Nothing saved, the file is present
+        CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
+        processor.process();
+
+        assertThat(calendarOperations("export", "ok")).isEqualTo(exportOkBefore + 1);
+        assertThat(calendarOperations("export", "error")).isEqualTo(exportErrorBefore);
+    }
+
+    @Test
+    void testCalendarPublishCountedByOutcome() throws IOException {
+        givenPage(EVENTS_DIR + "a-b-c.html");
+        double okBefore = calendarOperations("publish", "ok");
+        double errorBefore = calendarOperations("publish", "error");
+
+        // Publishing is disabled in tests: skipped
+        processor.process();
+
+        assertThat(calendarOperations("publish", "ok")).isEqualTo(okBefore);
+        assertThat(calendarOperations("publish", "error")).isEqualTo(errorBefore);
+
+        doReturn(PublishOutcome.FAILED).when(calendarPublisher).publish();
+        processor.process();
+
+        assertThat(calendarOperations("publish", "error")).isEqualTo(errorBefore + 1);
+
+        doReturn(PublishOutcome.PUBLISHED).when(calendarPublisher).publish();
+        processor.process();
+
+        assertThat(calendarOperations("publish", "ok")).isEqualTo(okBefore + 1);
+    }
+
+    private double runs(String result) {
+        return meterRegistry.get(BotMetrics.SOURCE_RUN)
+                .tags("source", SgCalendarConfig.SITE_KEY, "result", result)
+                .timer().count();
+    }
+
+    private Double sourceGauge(String name) {
+        Gauge gauge = meterRegistry.find(name).tag("source", SgCalendarConfig.SITE_KEY).gauge();
+        return gauge != null ? gauge.value() : null;
+    }
+
+    private Map<String, Double> notifications() {
+        return meterRegistry.find(BotMetrics.NOTIFICATIONS).tag("source", SgCalendarConfig.SITE_KEY).counters().stream()
+                .collect(Collectors.toMap(c -> c.getId().getTag("type"), c -> c.count()));
+    }
+
+    private Map<String, Double> notificationDelta(Map<String, Double> before) {
+        return notifications().entrySet().stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, e -> e.getValue() - before.getOrDefault(e.getKey(), 0.0)));
+    }
+
+    private double telegramSends(String kind, String result) {
+        return meterRegistry.get(BotMetrics.TELEGRAM_SENDS).tags("kind", kind, "result", result).counter().count();
+    }
+
+    private double calendarOperations(String operation, String result) {
+        return meterRegistry.get(BotMetrics.CALENDAR_OPERATIONS)
+                .tags("source", SgCalendarConfig.SITE_KEY, "operation", operation, "result", result)
+                .counter().count();
     }
 
     private static SgEventEntry storedEvent(String id, EventStatus status, Instant date, Instant startedAt) {

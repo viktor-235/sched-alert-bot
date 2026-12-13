@@ -1,5 +1,6 @@
 package com.github.viktor235.schedalertbot.telegram;
 
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics;
 import com.github.viktor235.schedalertbot.telegram.config.BotConfig;
 import com.github.viktor235.schedalertbot.telegram.config.Callback;
 import com.github.viktor235.schedalertbot.telegram.config.Command;
@@ -23,8 +24,8 @@ public class TelegramService extends AbstractTelegramService {
     private static final String SEND_TEST_MESSAGE = "send_test_message";
     private final Clock clock;
 
-    public TelegramService(TelegramUserRepository userRepository, Clock clock) {
-        super(userRepository);
+    public TelegramService(TelegramUserRepository userRepository, BotMetrics metrics, Clock clock) {
+        super(userRepository, metrics);
         this.clock = clock;
     }
 

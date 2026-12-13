@@ -57,29 +57,31 @@ public class CalendarPublisher {
     /**
      * Publishes the local calendar file if it differs from the published one and the minimum interval has passed.
      * A failure is only logged and retried after the interval.
+     *
+     * @return whether the file was published, skipped or failed
      */
-    public synchronized void publish() {
+    public synchronized PublishOutcome publish() {
         if (!props.enabled()) {
-            return;
+            return PublishOutcome.SKIPPED;
         }
         byte[] content;
         try {
             content = Files.readAllBytes(file);
         } catch (NoSuchFileException e) {
             log.debug("Calendar {} does not exist yet, nothing to publish", file);
-            return;
+            return PublishOutcome.SKIPPED;
         } catch (IOException e) {
             log.error("Failed to read calendar {} for publishing", file, e);
-            return;
+            return PublishOutcome.FAILED;
         }
         String localSha = blobSha(content);
         if (remoteKnown && localSha.equals(remoteSha)) {
-            return;
+            return PublishOutcome.SKIPPED;
         }
         Instant now = clock.instant();
         if (notBefore != null && now.isBefore(notBefore)) {
             log.debug("Calendar {} changed, publishing postponed until {}", file, notBefore);
-            return;
+            return PublishOutcome.SKIPPED;
         }
         try {
             if (!remoteKnown) {
@@ -87,7 +89,7 @@ public class CalendarPublisher {
                 remoteKnown = true;
                 if (localSha.equals(remoteSha)) {
                     log.info("Calendar {} is already published to {}", file, client);
-                    return;
+                    return PublishOutcome.SKIPPED;
                 }
             }
             notBefore = now.plus(props.minInterval());
@@ -97,16 +99,19 @@ public class CalendarPublisher {
                 log.warn("Published calendar {} changed in the repository, retrying on its current version", client);
                 remoteSha = client.getSha().orElse(null);
                 if (localSha.equals(remoteSha)) {
-                    return;
+                    // Someone else committed the same content: the calendar is published
+                    return PublishOutcome.PUBLISHED;
                 }
                 remoteSha = client.put(content, remoteSha, props.commitMessage());
             }
             log.info("Calendar {} published to {}", file, client);
+            return PublishOutcome.PUBLISHED;
         } catch (Exception e) {
             remoteKnown = false;
             remoteSha = null;
             notBefore = now.plus(props.minInterval());
             log.error("Failed to publish calendar {} to {}, next attempt not before {}", file, client, notBefore, e);
+            return PublishOutcome.FAILED;
         }
     }
 

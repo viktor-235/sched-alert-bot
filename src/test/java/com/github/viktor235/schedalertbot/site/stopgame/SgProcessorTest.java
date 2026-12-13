@@ -4,10 +4,14 @@ import com.github.viktor235.schedalertbot.calendar.CalendarExporter;
 import com.github.viktor235.schedalertbot.calendar.CalendarPublisher;
 import com.github.viktor235.schedalertbot.calendar.IcsExportProperties;
 import com.github.viktor235.schedalertbot.calendar.IcsWriter;
+import com.github.viktor235.schedalertbot.calendar.PublishOutcome;
 import com.github.viktor235.schedalertbot.compare.CompareService;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics;
 import com.github.viktor235.schedalertbot.site.stopgame.model.*;
 import com.github.viktor235.schedalertbot.telegram.TelegramService;
 import com.github.viktor235.schedalertbot.telegram.TelegramUser;
+import com.github.viktor235.schedalertbot.telegram.TelegramUserRepository;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import com.github.viktor235.schedalertbot.template.TemplateField;
 import com.github.viktor235.schedalertbot.template.TemplateService;
 import org.junit.jupiter.api.BeforeEach;
@@ -529,7 +533,14 @@ class SgProcessorTest {
         Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
         return new SgProcessor(pageParser, repo, new CompareService(), msgBuildingService, tgService,
                 new SgMapperImpl(), clock, new CalendarExporter("stopgame", icsProps, new IcsWriter(), clock),
-                new SgCalendarMapperImpl(), icsProps, mock(CalendarPublisher.class));
+                new SgCalendarMapperImpl(), icsProps, calendarPublisher(),
+                new BotMetrics(new SimpleMeterRegistry(), mock(TelegramUserRepository.class)));
+    }
+
+    private static CalendarPublisher calendarPublisher() {
+        CalendarPublisher publisher = mock(CalendarPublisher.class);
+        when(publisher.publish()).thenReturn(PublishOutcome.SKIPPED);
+        return publisher;
     }
 
     private SgEventEntry createDbEvent(EventStatus status) {

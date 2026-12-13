@@ -3,8 +3,11 @@ package com.github.viktor235.schedalertbot.site.stopgame;
 import com.github.viktor235.schedalertbot.calendar.CalendarExporter;
 import com.github.viktor235.schedalertbot.calendar.CalendarPublisher;
 import com.github.viktor235.schedalertbot.calendar.IcsExportProperties;
+import com.github.viktor235.schedalertbot.calendar.PublishOutcome;
 import com.github.viktor235.schedalertbot.compare.CompareService;
 import com.github.viktor235.schedalertbot.compare.FieldDiff;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics;
+import com.github.viktor235.schedalertbot.monitoring.BotMetrics.Outcome;
 import com.github.viktor235.schedalertbot.site.stopgame.model.*;
 import com.github.viktor235.schedalertbot.telegram.TelegramService;
 import com.github.viktor235.schedalertbot.telegram.TelegramUser;
@@ -49,6 +52,7 @@ public class SgProcessor {
     private final SgCalendarMapper calendarMapper;
     private final IcsExportProperties icsProps;
     private final CalendarPublisher calendarPublisher;
+    private final BotMetrics metrics;
 
     public void process() {
         List<EventSnapshot> events = getData().stream()
@@ -78,8 +82,10 @@ public class SgProcessor {
             List<SgEventEntry> entries = repo.findAllByStatusInStartingFrom(
                     Set.of(EventStatus.SCHEDULED, EventStatus.LIVE, EventStatus.FINISHED), calendarExporter.cutoff());
             calendarExporter.export(calendarMapper.toCalendarEvents(entries, icsProps.url()));
+            metrics.calendarExport(SgCalendarConfig.SITE_KEY, Outcome.OK);
         } catch (Exception e) {
             log.error("Failed to export the Stopgame calendar", e);
+            metrics.calendarExport(SgCalendarConfig.SITE_KEY, Outcome.ERROR);
         }
     }
 
@@ -88,11 +94,14 @@ public class SgProcessor {
      * A failure is only logged: it must not affect saving, the export or notifications.
      */
     private void publishCalendar() {
+        PublishOutcome outcome;
         try {
-            calendarPublisher.publish();
+            outcome = calendarPublisher.publish();
         } catch (Exception e) {
             log.error("Failed to publish the Stopgame calendar", e);
+            outcome = PublishOutcome.FAILED;
         }
+        metrics.calendarPublish(SgCalendarConfig.SITE_KEY, outcome);
     }
 
     private void handle(EventSnapshot event) {
@@ -102,6 +111,7 @@ public class SgProcessor {
         // Save before sending: a failed send loses one message, a failed save would repeat it on every run
         saveChanges(event);
         if (event.notification() != NotificationType.NONE) {
+            metrics.notification(SgCalendarConfig.SITE_KEY, event.notification());
             sendTgMsg(event, generateMsg(event));
         }
     }
@@ -124,6 +134,7 @@ public class SgProcessor {
                     log.warn("Duplicate event {} on the page, keeping the first occurrence. Ignored: {}", first.getId(), duplicate);
                     return first;
                 }, LinkedHashMap::new));
+        metrics.eventsFound(SgCalendarConfig.SITE_KEY, webEvents.size());
         Map<String, SgEventEntry> dbEvents = repo.findAllByStatusIn(Set.of(EventStatus.SCHEDULED, EventStatus.LIVE)).stream()
                 .collect(Collectors.toMap(SgEventEntry::getId, Function.identity(), (first, duplicate) -> first, LinkedHashMap::new));
 
