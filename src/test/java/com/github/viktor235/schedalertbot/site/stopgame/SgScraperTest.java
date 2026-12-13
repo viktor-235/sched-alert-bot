@@ -4,7 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.github.viktor235.schedalertbot.config.JacksonConfig;
 import com.github.viktor235.schedalertbot.site.stopgame.model.SgEventWeb;
 import com.github.viktor235.schedalertbot.utils.TestUtils;
-import com.github.viktor235.schedalertbot.web.ScraperException;
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.XpathScraper;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -82,7 +82,7 @@ class SgScraperTest {
         givenPage(EVENTS_DIR + "no-events.html", doc -> doc.select("div.empty").remove());
 
         assertThatThrownBy(sgScraper::parse)
-                .isInstanceOf(ScraperException.class)
+                .isInstanceOf(BrokenPageException.class)
                 .hasMessageContaining("no empty-list marker");
     }
 
@@ -98,7 +98,7 @@ class SgScraperTest {
         givenPage(EVENTS_DIR + "a-b-c.html", doc -> doc.select("[class*=_stream-title_]").remove());
 
         assertThatThrownBy(sgScraper::parse)
-                .isInstanceOf(ScraperException.class)
+                .isInstanceOf(BrokenPageException.class)
                 .hasMessageContaining("No value by XPath './/*[contains(@class, '_stream-title_')]'")
                 .hasMessageContaining("'#w0 > div:nth-child(1)'");
     }
@@ -108,7 +108,7 @@ class SgScraperTest {
         givenPage(EVENTS_DIR + "a-b-c.html", doc -> doc.select("div[data-key=1452]").attr("data-key", " "));
 
         assertThatThrownBy(sgScraper::parse)
-                .isInstanceOf(ScraperException.class)
+                .isInstanceOf(BrokenPageException.class)
                 .hasMessageContaining("No value by XPath './@data-key'")
                 .hasMessageContaining("'#w0 > div:nth-child(2)'");
     }
@@ -119,7 +119,7 @@ class SgScraperTest {
                 .text("32 мартобря"));
 
         assertThatThrownBy(sgScraper::parse)
-                .isInstanceOf(ScraperException.class)
+                .isInstanceOf(BrokenPageException.class)
                 .hasMessageContaining("Cannot parse event date '32 мартобря/");
     }
 

@@ -1,5 +1,6 @@
 package com.github.viktor235.schedalertbot.monitoring;
 
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import org.jsoup.HttpStatusException;
 import org.junit.jupiter.api.Test;
@@ -44,7 +45,7 @@ class FailureTypeTest {
     @Test
     void of_whenDateCannotBeParsed_thenBrokenPage() {
         DateTimeParseException cause = new DateTimeParseException("Text could not be parsed", "32 марта/25.00", 0);
-        assertThat(FailureType.of(new ScraperException("Cannot parse event date", cause)))
+        assertThat(FailureType.of(new BrokenPageException("Cannot parse event date", cause)))
                 .isEqualTo(FailureType.BROKEN_PAGE);
     }
 

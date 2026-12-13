@@ -15,6 +15,7 @@ import com.github.viktor235.schedalertbot.telegram.TelegramUserRepository;
 import com.github.viktor235.schedalertbot.utils.JsonAssertions;
 import com.github.viktor235.schedalertbot.utils.MutableClock;
 import com.github.viktor235.schedalertbot.utils.TestUtils;
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import com.github.viktor235.schedalertbot.web.XpathScraper;
 import io.micrometer.core.instrument.Gauge;
@@ -423,7 +424,7 @@ class SgIntegrationTest extends AbstractIntegrationTest {
         processor.process();
         givenPage(EVENTS_DIR + "no-events.html", doc -> doc.select("div.empty").remove());
         CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
-        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(ScraperException.class);
+        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(BrokenPageException.class);
         clearInvocations(telegramService);
 
         // Same events as before the outage: nothing to save or send
@@ -452,7 +453,7 @@ class SgIntegrationTest extends AbstractIntegrationTest {
         givenPage(htmlPath, breakPage);
         CLOCK.set(NOW.plus(Duration.ofMinutes(1)));
 
-        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(ScraperException.class);
+        assertThatThrownBy(scheduler::performProcessing).isInstanceOf(BrokenPageException.class);
 
         JsonAssertions.assertThatJson(repo.findAll()).isEqualTo(before);
         assertThat(sentMessages()).isEmpty();

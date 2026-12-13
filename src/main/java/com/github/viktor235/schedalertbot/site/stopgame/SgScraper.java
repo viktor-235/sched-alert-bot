@@ -1,6 +1,7 @@
 package com.github.viktor235.schedalertbot.site.stopgame;
 
 import com.github.viktor235.schedalertbot.site.stopgame.model.SgEventWeb;
+import com.github.viktor235.schedalertbot.web.BrokenPageException;
 import com.github.viktor235.schedalertbot.web.ScraperException;
 import com.github.viktor235.schedalertbot.web.XpathScraper;
 import org.jsoup.nodes.Element;
@@ -62,8 +63,10 @@ public class SgScraper {
      * Scrapes all events from the schedule page.
      *
      * @return the events in page order; empty only if the page shows the empty-schedule marker
-     * @throws ScraperException if the page is broken: no events and no empty-schedule marker,
-     *                          or an event without a required field or with an unparseable date
+     * @throws BrokenPageException if the page is broken: no events and no empty-schedule marker,
+     *                             or an event without a required field or with an unparseable date
+     * @throws ScraperException    if the page cannot be fetched
+     *                             or an XPath cannot be evaluated
      */
     public List<SgEventWeb> parse() {
         return scraper.parseList(url, eventSelector, emptySelector).stream()
@@ -95,7 +98,7 @@ public class SgScraper {
      *
      * @param el the HTML element containing date without year and time
      * @return the extracted date and time as an {@link Instant}
-     * @throws ScraperException if the date or time cannot be parsed
+     * @throws BrokenPageException if the date or time cannot be parsed
      */
     Instant extractDate(Element el) {
         LocalDateTime now = LocalDateTime.now(clock.withZone(zone));
@@ -104,7 +107,7 @@ public class SgScraper {
         try {
             eventDate = LocalDateTime.parse(dateTime, dateTimeFormatter);
         } catch (DateTimeParseException e) {
-            throw new ScraperException("Cannot parse event date '%s': %s".formatted(dateTime, e.getMessage()), e);
+            throw new BrokenPageException("Cannot parse event date '%s': %s".formatted(dateTime, e.getMessage()), e);
         }
 
         // Calc correct year

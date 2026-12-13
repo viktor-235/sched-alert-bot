@@ -32,7 +32,8 @@ public class XpathScraper {
      * @param emptyXpath selects the marker the page shows when the list is legitimately empty;
      *                   checked only when no item is found
      * @return the items, or an empty list if no item is found and the empty-list marker is present
-     * @throws ScraperException if the page cannot be fetched or parsed, or no item is found and the marker is absent
+     * @throws ScraperException   if the page cannot be fetched or parsed
+     * @throws BrokenPageException if no item is found and the marker is absent
      */
     public Elements parseList(String url, String itemXpath, String emptyXpath) {
         Document doc = parseDocument(url);
@@ -45,7 +46,7 @@ public class XpathScraper {
         } catch (Exception e) {
             throw new ScraperException("Error while parsing page '%s': %s".formatted(url, e.getMessage()), e);
         }
-        throw new ScraperException("No items by XPath '%s' and no empty-list marker by XPath '%s' on page '%s'"
+        throw new BrokenPageException("No items by XPath '%s' and no empty-list marker by XPath '%s' on page '%s'"
                 .formatted(itemXpath, emptyXpath, url));
     }
 
@@ -60,12 +61,12 @@ public class XpathScraper {
     /**
      * Like {@link #getString}, but the value must not be blank
      *
-     * @throws ScraperException if the XPath matches nothing or only blank text
+     * @throws BrokenPageException if the XPath matches nothing or only blank text
      */
     public String getRequiredString(Element el, String xpath) {
         String text = getString(el, xpath);
         if (text.isBlank()) {
-            throw new ScraperException("No value by XPath '%s' in element '%s'".formatted(xpath, el.cssSelector()));
+            throw new BrokenPageException("No value by XPath '%s' in element '%s'".formatted(xpath, el.cssSelector()));
         }
         return text;
     }
