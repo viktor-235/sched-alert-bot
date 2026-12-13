@@ -79,6 +79,7 @@ Metrics of the bot:
 | `sched_alert_telegram_sends_total` | counter | `kind` = `text`, `photo`; `result` = `ok`, `error` | Telegram messages sent, including replies to commands. A recipient who blocked the bot (HTTP 403) is not counted |
 | `sched_alert_calendar_operations_total` | counter | `source`, `operation` = `export`, `publish`; `result` = `ok`, `error` | Calendar file writes and publish attempts. Skips (nothing changed, interval not passed, disabled) are not counted |
 | `sched_alert_telegram_users` | gauge | — | Registered Telegram users; NaN when MongoDB is unavailable |
+| `sched_alert_build_info` | info (gauge in the classic text format), always 1 | `version` | Version of the running jar: the release tag it was built from, e.g. `v2.1.0` or `v2.1.0-rc1`, the same as the Docker image tag; `unknown` for a build without build info |
 
 Every label combination of the run, notification, Telegram and calendar metrics is exposed with value 0 from startup, so an alert sees the first increase. `sched_alert_source_last_success_seconds` and `sched_alert_source_events` are absent until the first successful run (scrape) after startup: an absent series means "no success since the start", not an error of the exporter. Counters start from zero after a restart; `increase()` and `rate()` handle that.
 
@@ -113,6 +114,21 @@ increase(logback_events_total{application="sched-alert-bot",env="prod",level="er
 # The bot is down or not scraped. `up` comes from Prometheus, not from the bot, so it has no `env`:
 # select the prod target by its scrape labels (job or instance)
 up{job="sched-alert-bot",instance="<prod-host>:8080"} == 0
+```
+
+Deploy annotations and the running version in Grafana:
+
+```promql
+# Annotation query (Prometheus data source, step 1m, title `{{version}}`): true only in the first
+# minutes after a new version appears. A restart of the same version is not marked, unless the bot
+# was down longer than the Prometheus staleness window (5 minutes)
+sched_alert_build_info{env="prod"} unless sched_alert_build_info{env="prod"} offset 2m
+
+# Running version, e.g. a Stat or Table panel showing the `version` label
+sched_alert_build_info{env="$env"}
+
+# Add the version label to any bot metric
+sched_alert_source_events{env="$env"} * on(application, env) group_left(version) sched_alert_build_info
 ```
 
 ## Development

@@ -12,6 +12,13 @@ bootJar {
     archiveFileName = "app.jar"
 }
 
+springBoot {
+    // Version of the running jar for the build info metric; no time, so the task stays up to date
+    buildInfo {
+        excludes = ['time']
+    }
+}
+
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)

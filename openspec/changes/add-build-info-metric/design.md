@@ -5,7 +5,7 @@
 - `build.gradle` sets `version = gitVersion()` (palantir git-version), i.e. `git describe --tags --always --first-parent`: `v2.1.0` on a tagged commit, `v2.1.0-rc2-3-gabc1234` past a tag, with `.dirty` on an unclean tree. `release.yml` builds the jar on a tag push from a clean checkout, so images get the bare tag.
 - The jar does not carry this version at runtime today: there is no build info.
 - `BotMetrics` owns the bot's meters under the `sched_alert.` prefix; common tags `application` and `env` come from `management.metrics.tags`.
-- The Prometheus registry is Micrometer 1.15 (Spring Boot 3.5). Its `PrometheusMeterRegistry` exports a gauge whose name ends in `.info` as the Prometheus `info` type: series name `<name>_info`, value 1, labels from the tags (the same path as Micrometer's own `jvm.info`).
+- The Prometheus registry is Micrometer 1.15 (Spring Boot 3.5). Its `PrometheusMeterRegistry` exports a gauge whose name ends in `.info` as the OpenMetrics `info` type: series name `<name>_info`, value 1, labels from the tags (the same path as Micrometer's own `jvm.info`). The classic text format has no info type and shows the same series as `gauge`; Prometheus asks for OpenMetrics by default.
 
 ## Goals / Non-Goals
 
