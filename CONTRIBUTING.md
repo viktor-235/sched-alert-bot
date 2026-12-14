@@ -156,10 +156,32 @@ By default a change is tested **before** its PR is merged: RC tags are created o
    - Tag the **same commit** as the verified RC:
      `git tag vX.Y.Z vX.Y.Z-rcN^{} && git push origin vX.Y.Z`
    - `release.yml` pushes `:vX.Y.Z` and moves `:latest`.
-   - `gh release create vX.Y.Z --verify-tag --generate-notes --latest`
+   - `gh release create vX.Y.Z --verify-tag --latest --notes-file <notes.md>`, notes as in [Release notes](#release-notes)
 5. **Production** (human)
    - On the server: `docker compose pull && docker compose up -d`.
    - Check the same list as on the test stand.
+
+### Release notes
+
+- Pre-release: the generated notes (`--generate-notes`) as they are.
+- Stable: written by hand, short, English. Details live in the PRs, not in the release.
+
+  ```markdown
+  ## What's Changed
+  * <what changed for subscribers or the operator, one line> by @<author> in <PR link>
+
+  ## ⚠️ Before upgrading
+  <only when the new version breaks or does not start without a manual action>
+
+  Deploy: <one line of optional actions: new env vars, volumes, migrations>
+
+  **Full Changelog**: https://github.com/viktor-235/sched-alert-bot/compare/vPREV...vX.Y.Z
+  ```
+
+  - One bullet per user-visible change, up to about five; related PRs share a bullet.
+  - Say what changed, not how: no implementation details, no Why / What changed sections.
+  - Leave out docs, chore and CI changes unless they matter for deploying.
+  - Mention only what has to be done: no "no migrations" or similar; omit "Before upgrading" and "Deploy" when there is nothing to do.
 
 ## 10. Autonomous mode (agent)
 
