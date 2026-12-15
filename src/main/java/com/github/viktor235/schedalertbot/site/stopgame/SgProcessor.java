@@ -18,6 +18,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.SetUtils;
 import org.apache.commons.lang3.ObjectUtils;
+import org.slf4j.event.Level;
 import org.springframework.stereotype.Component;
 
 import java.time.Clock;
@@ -234,7 +235,8 @@ public class SgProcessor {
         NotificationType notification = shouldSave
                 ? NotificationType.of(prevStatus, event.newStatus, hasFieldDiffs)
                 : NotificationType.NONE;
-        log.info("Event {} '{}': {} -> {}, changed={}, silent={}, save={}, notification={}",
+        log.atLevel(shouldSave ? Level.INFO : Level.DEBUG).log(
+                "Event {} '{}': {} -> {}, changed={}, silent={}, save={}, notification={}",
                 event.db != null ? event.db.getId() : event.web.getId(),
                 event.web != null ? event.web.getName() : event.db.getName(),
                 prevStatus, event.newStatus,
